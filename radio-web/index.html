@@ -160,6 +160,19 @@
   @media (hover: hover) { .item:hover .dim { color: var(--paper); } }
   [hidden] { display: none !important; }
 
+  /* background visualizer: crisp, the glass card does the blurring */
+  #bg { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 0; pointer-events: none; filter: blur(1px); opacity: .55; }
+  .screen {
+    position: relative; z-index: 1;
+    background: color-mix(in srgb, var(--paper) 38%, transparent);
+    -webkit-backdrop-filter: blur(22px) saturate(1.5);
+    backdrop-filter: blur(22px) saturate(1.5);
+    border: 1px solid color-mix(in srgb, var(--ink) 35%, transparent);
+    box-shadow: inset 0 1px 0 color-mix(in srgb, var(--paper) 60%, transparent),
+                0 10px 40px rgba(0,0,0,.18);
+  }
+  @media (prefers-reduced-motion: reduce) { #bg { display: none; } }
+
   /* tv: fills the width, but never taller than the window */
   #tvv {
     display: block; width: 100%; aspect-ratio: 16 / 9; max-height: 72vh; max-height: 72dvh;
@@ -205,7 +218,7 @@
   @media (max-width: 959px) and (pointer: coarse) {
     .controls-dock {
       position: sticky; bottom: 0; z-index: 5;
-      background: var(--paper);
+      background: color-mix(in srgb, var(--paper) 30%, transparent);
       border-top: 1px dashed var(--line);
       margin: 0 -1.2em; padding: .8em 1.2em calc(.4em + env(safe-area-inset-bottom));
     }
@@ -213,6 +226,7 @@
 </style>
 </head>
 <body>
+<canvas id="bg" aria-hidden="true"></canvas>
 <main class="screen">
   <div class="row">
     <h1>Voidwerks Radio</h1>
@@ -781,6 +795,56 @@
     }
   }
   drawViz();
+
+  // ---- background visualizer (half-res canvas: crisp enough, still cheap) ----
+  const bgc = $("bg"), bgx = bgc.getContext("2d");
+  const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
+  const BG_N = 40, bgv = new Float32Array(BG_N);
+  let bgDirty = false;
+  function sizeBg() {
+    bgc.width = Math.max(64, Math.round(innerWidth / 2));
+    bgc.height = Math.max(36, Math.round(innerHeight / 2));
+    bgDirty = true;
+  }
+  sizeBg();
+  window.addEventListener("resize", sizeBg);
+  function drawBg() {
+    requestAnimationFrame(drawBg);
+    if (document.hidden || reduceMotion.matches) return;
+    const live = analyser && playing && actx && actx.state === "running";
+    if (live) analyser.getByteFrequencyData(fdata);
+    let any = false;
+    for (let i = 0; i < BG_N; i++) {
+      let v = 0;
+      if (live) {
+        const lo = Math.floor(Math.pow(i / BG_N, 2) * 105) + 1;
+        const hi = Math.max(lo + 1, Math.floor(Math.pow((i + 1) / BG_N, 2) * 105) + 1);
+        let s = 0;
+        for (let k = lo; k < hi; k++) s += fdata[k];
+        v = s / (hi - lo) / 255;
+      }
+      bgv[i] = v > bgv[i] ? v : bgv[i] * 0.93;      // fast attack, slow fall
+      if (bgv[i] > 0.004) any = true;
+    }
+    if (!any && !bgDirty) return;                    // nothing to draw: do no work
+    bgDirty = any;
+    const W = bgc.width, H = bgc.height;
+    bgx.globalCompositeOperation = "source-over";
+    bgx.clearRect(0, 0, W, H);
+    bgx.fillStyle = getComputedStyle(root).getPropertyValue("--ink").trim() || "#000";
+    const step = W / BG_N, bw = step * 0.78;
+    for (let i = 0; i < BG_N; i++) {
+      const h = Math.pow(bgv[i], 0.8) * H * 0.95 + 1;
+      bgx.fillRect(i * step + (step - bw) / 2, H - h, bw, h);
+    }
+    bgx.globalCompositeOperation = "destination-out";   // fade the bars out towards the top
+    const m = bgx.createLinearGradient(0, 0, 0, H);
+    m.addColorStop(0, "rgba(0,0,0,1)");
+    m.addColorStop(1, "rgba(0,0,0,0)");
+    bgx.fillStyle = m;
+    bgx.fillRect(0, 0, W, H);
+  }
+  drawBg();
 
   // ---- tv (ErsatzTV channel, through the /iptv path) ----
   // ".m3u8" = HLS (the browser's own player on Safari/iOS, hls.js elsewhere)

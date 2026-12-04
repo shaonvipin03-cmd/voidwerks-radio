@@ -1,32 +1,25 @@
-/* Voidwerks radio: private panel.
-   nginx injects this script ONLY into the tailnet-only copy of the page.
-   All text from the server (YouTube titles etc.) is untrusted: it is only ever
-   written with textContent, never as HTML. */
+/* Voidwerks radio: private tab. nginx injects this ONLY into the tailnet-only copy of the page.
+   It reuses the page's own classes and colours so it looks native. Text from the server
+   (YouTube titles etc.) is untrusted: it is only ever written with textContent. */
 (() => {
   "use strict";
   const API = "/radio/private-api";
   const FILES = "/radio/private-files/";
+  const $ = id => document.getElementById(id);
+  const tabs = document.querySelector(".tabs"), screen = document.querySelector(".screen");
+  const tabRadio = $("tab-radio"), tbRadio = $("t-radio"), tbTv = $("t-tv");
+  if (!tabs || !screen || !tabRadio || !tbRadio) return;
 
   const style = document.createElement("style");
   style.textContent = `
-    #priv { max-width: 478px; box-sizing: border-box; margin: 20px auto 40px; padding: 14px 20px 18px;
-            border: 2px solid var(--ink, #222); color: var(--ink, inherit); font: inherit; font-size: 14px; }
-    #priv .ph { display: flex; justify-content: space-between; letter-spacing: .08em; font-size: 12px; margin-bottom: 10px; }
-    #priv .dim { opacity: .6; }
-    #priv .row { display: flex; gap: 8px; margin: 8px 0; }
-    #priv input { flex: 1; min-width: 0; box-sizing: border-box; padding: 8px; font: inherit; color: inherit;
-                  background: transparent; border: 1px solid var(--ink, #222); border-radius: 0; }
-    #priv button { font: inherit; color: inherit; background: transparent; padding: 4px 9px; cursor: pointer;
-                   border: 1px solid var(--ink, #222); border-radius: 0; }
-    #priv button:hover { background: var(--ink, #222); color: var(--bg, #fff); }
-    #priv audio { width: 100%; margin: 8px 0 2px; }
-    #priv .msg { min-height: 1.4em; }
-    #priv .job { font-size: 12px; opacity: .8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    #priv .file { padding: 8px 0; border-top: 1px dotted var(--ink, #222); }
-    #priv .ft { overflow-wrap: anywhere; }
-    #priv .fm { font-size: 12px; opacity: .6; margin: 2px 0 6px; }
-    #priv .fb { display: flex; flex-wrap: wrap; gap: 6px; }
-    #priv .on { font-weight: bold; }
+    #tab-private .pv-row { padding: .7em 0; border-bottom: 1px dashed var(--line); }
+    #tab-private .pv-name { overflow-wrap: anywhere; }
+    #tab-private .pv-name.on { font-weight: 700; }
+    #tab-private .pv-meta { font-size: .86em; color: var(--dim); margin: 2px 0 .6em; }
+    #tab-private .pv-row .actions { gap: .5em; }
+    #tab-private .pv-row .actions > * { flex: 1 1 5em; min-height: 40px; padding: .3em .6em; }
+    #tab-private .pv-job { font-size: .86em; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #tab-private audio { display: block; width: 100%; margin-top: .6em; }
   `;
   document.head.appendChild(style);
 
@@ -36,41 +29,75 @@
     if (text != null) e.textContent = text;
     return e;
   };
+  const btn = text => { const b = el("button", "", text); b.type = "button"; return b; };
 
-  const panel = el("section");
-  panel.id = "priv";
-  const head = el("div", "ph");
-  head.append(el("span", "", "PRIVATE"), el("span", "dim", "tailnet only"));
-  const addRow = el("div", "row");
+  // ---- the tab: left = add + downloads + private player, right = library ----
+  const tab = el("div", "radio-grid");
+  tab.id = "tab-private";
+  tab.setAttribute("role", "tabpanel");
+  tab.hidden = true;
+
+  const left = el("div", "player");
+  const head = el("div", "row");
+  head.append(el("span", "label", "private"), el("span", "dim", "tailnet only"));
   const input = el("input");
-  input.type = "text";
+  input.type = "search";
   input.placeholder = "youtube link or playlist...";
   input.autocomplete = "off";
   input.spellcheck = false;
-  const addBtn = el("button", "", "add");
-  addRow.append(input, addBtn);
-  const msg = el("div", "msg dim");
+  input.inputMode = "url";
+  input.setAttribute("aria-label", "YouTube link");
+  const addRow = el("div", "actions");
+  addRow.style.marginTop = ".6em";
+  const addBtn = btn("add");
+  addRow.append(addBtn);
+  const msg = el("div", "err");
   const jobsBox = el("div");
+  const nowEl = el("div", "pv-name dim", "nothing playing");
   const audio = el("audio");
   audio.controls = true;
   audio.preload = "none";
-  const nowEl = el("div", "dim");
-  const libHead = el("div", "ph");
-  libHead.style.marginTop = "14px";
-  const libTitle = el("span", "", "LIBRARY");
-  const libInfo = el("span", "dim", "");
-  libHead.append(libTitle, libInfo);
-  const clearBtn = el("button", "", "clear radio queue");
-  const libBox = el("div");
-  panel.append(head, addRow, msg, jobsBox, audio, nowEl, libHead, clearBtn, libBox);
-  document.body.appendChild(panel);
+  left.append(el("hr", "rule"), head, input, addRow, msg, jobsBox,
+              el("hr", "rule dash"), el("div", "label", "private player"), nowEl, audio);
 
-  let files = [];
-  let shared = [];
-  let playing = -1;
-  let msgTimer = 0;
-  let lastSig = "";
-  let lastLib = 0;
+  const right = el("div", "side");
+  const libHead = el("div", "row");
+  const libInfo = el("span", "dim", "");
+  libHead.append(el("span", "label", "library"), libInfo);
+  const clearBtn = btn("clear radio queue");
+  const clearRow = el("div", "actions");
+  clearRow.style.margin = ".6em 0";
+  clearRow.append(clearBtn);
+  const libBox = el("div");
+  right.append(el("hr", "rule"), libHead, clearRow, libBox);
+
+  tab.append(left, right);
+  screen.insertBefore(tab, screen.querySelector("footer"));
+
+  // ---- third tab button; the page's own radio / tv buttons keep working ----
+  const tbPriv = btn("[ private ]");
+  tbPriv.id = "t-priv";
+  tbPriv.setAttribute("role", "tab");
+  tbPriv.setAttribute("aria-selected", "false");
+  tabs.appendChild(tbPriv);
+  function showPrivate(on) {
+    tab.hidden = !on;
+    tbPriv.classList.toggle("on", on);
+    tbPriv.setAttribute("aria-selected", String(on));
+  }
+  tbPriv.addEventListener("click", () => {
+    tbRadio.click();                 // lets the page tidy up first (it stops the tv, etc.)
+    tabRadio.hidden = true;
+    tbRadio.classList.remove("on");
+    showPrivate(true);
+    tick(true);
+  });
+  tbRadio.addEventListener("click", () => showPrivate(false));
+  if (tbTv) tbTv.addEventListener("click", () => showPrivate(false));
+
+  // ---- state ----
+  let files = [], shared = [], playing = -1;
+  let msgTimer = 0, lastSig = "", lastLib = 0, timer = 0;
 
   function say(text, ms) {
     msg.textContent = text;
@@ -80,8 +107,7 @@
   function fmtDur(s) {
     s = Math.max(0, Math.floor(s || 0));
     const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60;
-    const mm = h ? String(m).padStart(2, "0") : String(m);
-    return (h ? h + ":" : "") + mm + ":" + String(x).padStart(2, "0");
+    return (h ? h + ":" + String(m).padStart(2, "0") : String(m)) + ":" + String(x).padStart(2, "0");
   }
   function fmtSize(b) { return b >= 1e9 ? (b / 1e9).toFixed(1) + " GB" : Math.max(1, Math.round(b / 1e6)) + " MB"; }
 
@@ -97,12 +123,20 @@
     return data;
   }
 
+  // the private player and the radio / tv never play at the same time
+  function pauseRadio() { const p = $("play"); if (p && /pause/.test(p.textContent)) p.click(); }
+  const radioAudio = $("audio"), tvVideo = $("tvv");
+  if (radioAudio) radioAudio.addEventListener("playing", () => audio.pause());
+  if (tvVideo) tvVideo.addEventListener("playing", () => audio.pause());
+
   function playIndex(i) {
     const f = files[i];
     if (!f) return;
+    pauseRadio();
     playing = i;
     audio.src = FILES + encodeURIComponent(f.name);
-    audio.play().catch(() => { say("press play on the player", 4000); });
+    audio.play().catch(() => say("> press play on the player", 4000));
+    nowEl.classList.remove("dim");
     nowEl.textContent = "> " + (f.title || f.name);
     renderLib();
   }
@@ -117,7 +151,7 @@
   }
 
   function delBtn(f) {
-    const b = el("button", "", "x");
+    const b = btn("x");
     let armed = false, t = 0;
     b.addEventListener("click", async () => {
       if (!armed) {
@@ -135,26 +169,26 @@
   function renderLib() {
     libBox.replaceChildren();
     files.forEach((f, i) => {
-      const row = el("div", "file");
-      row.append(el("div", "ft" + (i === playing ? " on" : ""), (i === playing ? "> " : "") + (f.title || f.name)));
+      const row = el("div", "pv-row");
+      row.append(el("div", "pv-name" + (i === playing ? " on" : ""), (i === playing ? "> " : "") + (f.title || f.name)));
       const bits = [];
       if (f.artist) bits.push(f.artist);
       if (f.duration) bits.push(fmtDur(f.duration));
       bits.push(fmtSize(f.size));
       if (shared.includes(f.name)) bits.push("on radio queue");
-      row.append(el("div", "fm", bits.join(" \u00b7 ")));
-      const bar = el("div", "fb");
-      const play = el("button", "", "play");
+      row.append(el("div", "pv-meta", bits.join(" \u00b7 ")));
+      const bar = el("div", "actions");
+      const play = btn("play");
       play.addEventListener("click", () => playIndex(i));
-      const next = el("button", "", "radio: next");
+      const next = btn("radio: next");
       next.addEventListener("click", () => share(f, false));
-      const now = el("button", "", "radio: now");
+      const now = btn("radio: now");
       now.addEventListener("click", () => share(f, true));
       bar.append(play, next, now, delBtn(f));
       row.append(bar);
       libBox.append(row);
     });
-    if (!files.length) libBox.append(el("div", "dim", "nothing here yet - paste a link above"));
+    if (!files.length) libBox.append(el("div", "dim", "> nothing here yet, paste a link"));
   }
 
   async function loadLib() {
@@ -172,7 +206,8 @@
     jobsBox.replaceChildren();
     jobs.slice(0, 4).forEach(j => {
       const tag = j.state === "done" ? "[ok] " : j.state === "error" ? "[!!] " : "[..] ";
-      const line = el("div", "job", tag + (j.state === "running" || j.state === "error" ? j.line : j.state === "queued" ? "queued" : j.url));
+      const text = j.state === "running" || j.state === "error" ? j.line : j.state === "queued" ? "queued" : j.url;
+      const line = el("div", "pv-job", tag + text);
       line.title = j.url;
       jobsBox.append(line);
     });
@@ -186,7 +221,7 @@
       await api("/add", { url });
       input.value = "";
       say("> queued for download", 5000);
-      tick();
+      tick(true);
     } catch (e) { say("! " + e.message, 9000); }
     addBtn.disabled = false;
   }
@@ -197,16 +232,17 @@
     catch (e) { say("! " + e.message, 9000); }
   });
 
-  let timer = 0;
-  async function tick() {
+  // poll only while the tab is open (jobs every 2s while downloading, otherwise every 6s)
+  async function tick(force) {
     clearTimeout(timer);
+    if (tab.hidden && !force) { timer = setTimeout(tick, 5000); return; }
     let busy = false;
     try {
       const j = await api("/jobs");
       renderJobs(j.jobs);
       busy = j.jobs.some(x => x.state === "queued" || x.state === "running");
       const sig = j.jobs.map(x => x.id + x.state).join();
-      if (sig !== lastSig || Date.now() - lastLib > 20000) { lastSig = sig; await loadLib(); }
+      if (force || sig !== lastSig || Date.now() - lastLib > 20000) { lastSig = sig; await loadLib(); }
     } catch (e) {
       say("! private service not reachable", 4000);
     }
